@@ -3,11 +3,14 @@ on:
   push:
     branches: [main]
   pull_request:
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
@@ -17,6 +20,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: CLI starts
+        run: node dist/cli.js --version
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t open-whatsapp-mcp:ci .
+      - name: Container starts and answers the health check
+        run: |
+          docker run -d --name owm -p 127.0.0.1:3000:3000 open-whatsapp-mcp:ci
+          for i in $(seq 1 20); do
+            if curl -fs http://127.0.0.1:3000/health; then echo; break; fi
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:3000/health | grep '"ok":true'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/mcp)" = "401"
+          docker logs owm

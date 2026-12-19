@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import makeWASocket, {
   Browsers,
+  BufferJSON,
+  downloadMediaMessage,
   DisconnectReason,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
@@ -27,6 +29,32 @@ export interface WhatsAppGateway {
   sendText(jid: string, text: string, quotedId?: string): Promise<{ id: string; timestamp: number }>;
   /** Returns the JID for a phone number if it is on WhatsApp, else null. */
   lookupNumber(digits: string): Promise<string | null>;
+  /** Download the file behind a stored media message. `raw` is what the store kept for it. */
+  downloadMedia(raw: string): Promise<MediaFile>;
+  groupInfo(jid: string): Promise<GroupInfo>;
+  /** React to a message. An empty emoji removes your reaction. */
+  react(chatJid: string, target: MessageTarget, emoji: string): Promise<void>;
+}
+
+export interface MediaFile {
+  data: Buffer;
+  mimetype: string | null;
+  fileName: string | null;
+}
+
+export interface GroupInfo {
+  jid: string;
+  subject: string;
+  description: string | null;
+  owner: string | null;
+  createdAt: number | null;
+  participants: { jid: string; admin: 'admin' | 'superadmin' | null }[];
+}
+
+export interface MessageTarget {
+  id: string;
+  fromMe: boolean;
+  participant?: string | null;
 }
 
 
@@ -115,7 +143,7 @@ export class WhatsAppClient implements WhatsAppGateway {
   private async connect() {
     if (this.stopped) return;
     this.state = this.state === 'starting' ? 'connecting' : 'reconnecting';
-    mkdirSync(this.sessionDir, { recursive: true });
+    mkdirSync(this.sessionDir, { recursive: true, mode: 0o700 });
 
     // Use the newest WhatsApp Web version if we can look it up quickly. If not, leave it to
     // Baileys, which ships with a recent version. Never fall back to an old hardcoded one:
@@ -239,7 +267,8 @@ export class WhatsAppClient implements WhatsAppGateway {
       }
       const ev = parseMessage(msg);
       if (ev.kind === 'message') {
-        this.store.upsertMessage(ev.message);
+        // Keep the raw message for media, so it can be downloaded later.
+        this.store.upsertMessage(ev.message, ev.hasMedia ? JSON.stringify(msg, BufferJSON.replacer) : null);
         if (ev.pushName && ev.message.senderJid) {
           this.store.upsertContact({ jid: ev.message.senderJid, notify: ev.pushName });
         }
@@ -311,6 +340,57 @@ export class WhatsAppClient implements WhatsAppGateway {
     const sent = await this.sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
     if (sent) this.saveMessages([sent]);
     return { id: sent?.key.id ?? '', timestamp: Math.floor(Date.now() / 1000) };
+  }
+
+  private requireOpen(): WASocket {
+    if (!this.sock || this.state !== 'open') throw new Error(`WhatsApp is not connected (state: ${this.state}).`);
+    return this.sock;
+  }
+
+  async downloadMedia(raw: string): Promise<MediaFile> {
+    const sock = this.requireOpen();
+    const msg = JSON.parse(raw, BufferJSON.reviver) as WAMessage;
+    const data = await downloadMediaMessage(msg, 'buffer', {}, {
+      logger: this.log.child({}, { level: 'silent' }) as never,
+      // Old media links expire. This asks the sender's phone to upload it again.
+      reuploadRequest: sock.updateMediaMessage,
+    });
+    const m = msg.message ?? {};
+    const inner = m.imageMessage ?? m.videoMessage ?? m.audioMessage ?? m.documentMessage ?? m.stickerMessage
+      ?? m.documentWithCaptionMessage?.message?.documentMessage ?? m.viewOnceMessageV2?.message?.imageMessage
+      ?? m.viewOnceMessageV2?.message?.videoMessage ?? m.ephemeralMessage?.message?.imageMessage ?? null;
+    return {
+      data,
+      mimetype: inner?.mimetype ?? null,
+      fileName: (inner as { fileName?: string | null } | null)?.fileName ?? null,
+    };
+  }
+
+  async groupInfo(jid: string): Promise<GroupInfo> {
+    const sock = this.requireOpen();
+    const g = await sock.groupMetadata(jid);
+    this.store.upsertChat({ jid: g.id, name: g.subject, isGroup: true });
+    return {
+      jid: g.id,
+      subject: g.subject,
+      description: g.desc ?? null,
+      owner: g.owner ?? null,
+      createdAt: g.creation ?? null,
+      participants: g.participants.map((p) => ({
+        jid: this.store.canonical(p.phoneNumber ?? p.id) ?? p.id,
+        admin: (p.admin as 'admin' | 'superadmin' | null | undefined) ?? null,
+      })),
+    };
+  }
+
+  async react(chatJid: string, target: MessageTarget, emoji: string) {
+    const sock = this.requireOpen();
+    await sock.sendMessage(chatJid, {
+      react: {
+        text: emoji,
+        key: { remoteJid: chatJid, id: target.id, fromMe: target.fromMe, participant: target.participant ?? undefined },
+      },
+    });
   }
 
   async lookupNumber(digits: string): Promise<string | null> {

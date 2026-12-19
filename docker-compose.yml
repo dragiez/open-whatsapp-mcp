@@ -1,0 +1,26 @@
+# Always-on WhatsApp MCP server.
+#
+# 1. Link your phone (once):   docker compose run --rm -it whatsapp login
+# 2. Start it:                 docker compose up -d
+# 3. Get your token:           docker compose run --rm whatsapp token
+#
+# The port is only open on this machine (127.0.0.1). To reach it from Claude on the web
+# or your phone, put HTTPS in front of it, for example with Caddy (see the README).
+services:
+  whatsapp:
+    build: .
+    image: open-whatsapp-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      # A named volume, so the non-root user in the container can write to it.
+      - whatsapp-data:/data
+    environment:
+      WHATSAPP_MCP_TZ: ${TZ:-UTC}
+      # WHATSAPP_MCP_READ_ONLY: "1"
+      # WHATSAPP_MCP_ALLOW: "923001234567,120363000000000000@g.us"
+      # WHATSAPP_MCP_MAX_SENDS_PER_HOUR: "30"
+
+volumes:
+  whatsapp-data:

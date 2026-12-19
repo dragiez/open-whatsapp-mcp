@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.github
+docs
+test
+*.db
+*.db-*
+session
+audit.log
+.env

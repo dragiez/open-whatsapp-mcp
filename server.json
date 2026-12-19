@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dragiez/open-whatsapp-mcp",
+  "description": "Read, search and send WhatsApp messages from your own account, with safety limits built in.",
+  "repository": {
+    "url": "https://github.com/dragiez/open-whatsapp-mcp",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "open-whatsapp-mcp",
+      "version": "0.2.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

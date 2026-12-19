@@ -1,12 +1,13 @@
 {
   "name": "open-whatsapp-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "mcpName": "io.github.dragiez/open-whatsapp-mcp",
   "description": "Use your WhatsApp from Claude, Cursor or any MCP client. One npx command, QR or pairing-code login, local storage, and safety limits built in.",
   "main": "dist/cli.js",
   "scripts": {
     "build": "tsc && node -e \"require('fs').chmodSync('dist/cli.js', 0o755)\"",
     "dev": "tsx src/cli.ts",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --test \"test/*.test.ts\"",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
@@ -45,7 +46,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=22.13"

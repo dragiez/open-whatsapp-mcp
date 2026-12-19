@@ -11,19 +11,31 @@ process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
 const HELP = `open-whatsapp-mcp: use your WhatsApp from Claude and other MCP clients
 
 Usage:
-  npx open-whatsapp-mcp login                                 Link your WhatsApp by scanning a QR code (one time)
-  npx open-whatsapp-mcp login --code [--phone 923001234567]   Link with a pairing code instead of a QR
-  npx open-whatsapp-mcp                                       Run the MCP server (stdio)
-  npx open-whatsapp-mcp logout                                Unlink and delete the local session
-  npx open-whatsapp-mcp status                                Show what is stored locally
+  open-whatsapp-mcp login                                 Link your WhatsApp by scanning a QR code (one time)
+  open-whatsapp-mcp login --code [--phone 923001234567]   Link with a pairing code instead of a QR
+  open-whatsapp-mcp                                       Run the MCP server over stdio (what desktop apps use)
+  open-whatsapp-mcp --http                                Run it always-on over HTTP (for a server or VPS)
+  open-whatsapp-mcp token [--new]                         Show the HTTP token, or make a new one
+  open-whatsapp-mcp status                                Show what is linked and stored
+  open-whatsapp-mcp logout                                Unlink and delete the local session
 
-Options (or environment variables):
-  --data-dir <path>            WHATSAPP_MCP_DIR                 Where session + messages live (default ~/.open-whatsapp-mcp)
-  --read-only                  WHATSAPP_MCP_READ_ONLY=1         Disable sending completely
-  --allow <list>               WHATSAPP_MCP_ALLOW               Only allow sending to these numbers / chat ids (comma separated)
+Safety:
+  --read-only                  WHATSAPP_MCP_READ_ONLY=1         No tool can send, react or schedule
+  --allow <list>               WHATSAPP_MCP_ALLOW               Only these numbers / chat ids can receive (comma separated)
   --max-sends-per-hour <n>     WHATSAPP_MCP_MAX_SENDS_PER_HOUR  Send limit, default 30, 0 = no limit
-  --tz <zone>                  WHATSAPP_MCP_TZ                  Time zone for timestamps, e.g. Asia/Karachi
-  --debug                      WHATSAPP_MCP_LOG_LEVEL=debug     Print detailed connection logs (to find login problems)
+  --confirm-sends              WHATSAPP_MCP_CONFIRM_SENDS=1     Ask you to approve every send (client must support it)
+
+HTTP mode:
+  --port <n>                   WHATSAPP_MCP_PORT                Default 3000
+  --host <addr>                WHATSAPP_MCP_HOST                Default 127.0.0.1. Use 0.0.0.0 in Docker
+  --token <secret>             WHATSAPP_MCP_TOKEN               Default: generated once and saved in the data folder
+
+Other:
+  --data-dir <path>            WHATSAPP_MCP_DIR                 Session, messages and logs (default ~/.open-whatsapp-mcp)
+  --media-dir <path>           WHATSAPP_MCP_MEDIA_DIR           Downloaded media (default <data-dir>/media)
+  --tz <zone>                  WHATSAPP_MCP_TZ                  Time zone for dates, e.g. Asia/Karachi
+  --debug                      WHATSAPP_MCP_LOG_LEVEL=debug     Detailed logs, for finding connection problems
+  --version
 `;
 
 async function main() {
@@ -34,8 +46,13 @@ async function main() {
     process.stderr.write(HELP);
     return;
   }
+  const { SERVER_VERSION } = await import('./tools.js');
+  if (argv.includes('--version') || argv.includes('-v')) {
+    process.stdout.write(`${SERVER_VERSION}\n`);
+    return;
+  }
 
-  const { mkdirSync } = await import('node:fs');
+  const { mkdirSync, rmSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { loadConfig } = await import('./config.js');
   const { createLogger } = await import('./logger.js');
@@ -43,8 +60,18 @@ async function main() {
   const { WhatsAppClient } = await import('./whatsapp.js');
 
   const config = loadConfig(process.env, argv);
-  mkdirSync(config.dataDir, { recursive: true });
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const log = createLogger(config.logLevel);
+
+  if (command === 'token') {
+    const { loadToken } = await import('./http.js');
+    if (argv.includes('--new')) rmSync(join(config.dataDir, 'http-token'), { force: true });
+    const { token } = loadToken(config);
+    process.stdout.write(`${token}\n`);
+    if (config.http.token) process.stderr.write('(this comes from --token / WHATSAPP_MCP_TOKEN, not the saved file)\n');
+    return;
+  }
+
   const store = new Store(join(config.dataDir, 'messages.db'));
   const wa = new WhatsAppClient(config, store, log);
 
@@ -56,7 +83,7 @@ async function main() {
 
   if (command === 'logout') {
     if (wa.isRegistered) {
-      await wa.start({ mode: 'serve', onOpen: () => {} });
+      await wa.start({ mode: 'serve' });
       await new Promise((r) => setTimeout(r, 4000));
     }
     await wa.logout();
@@ -66,7 +93,14 @@ async function main() {
 
   if (command === 'status') {
     const s = store.stats();
-    process.stderr.write(`Data folder: ${config.dataDir}\nLinked: ${wa.isRegistered ? 'yes' : 'no'}\nStored: ${s.chats} chats, ${s.contacts} contacts, ${s.messages} messages\n`);
+    process.stderr.write([
+      `Version: ${SERVER_VERSION}`,
+      `Data folder: ${config.dataDir}`,
+      `Linked: ${wa.isRegistered ? 'yes' : 'no (run login)'}`,
+      `Stored: ${s.chats} chats, ${s.contacts} contacts, ${s.messages} messages`,
+      `Scheduled messages waiting: ${store.listScheduled().length}`,
+      '',
+    ].join('\n'));
     return;
   }
 
@@ -75,28 +109,48 @@ async function main() {
     process.exit(1);
   }
 
-  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
-  const { createServer } = await import('./tools.js');
   const { SendGuard } = await import('./guard.js');
-
+  const { startScheduler } = await import('./scheduler.js');
   const guard = new SendGuard(config.allowedRecipients, config.maxSendsPerHour, join(config.dataDir, 'audit.log'));
-  const server = createServer({ config, store, wa, guard });
-  await server.connect(new StdioServerTransport());
-  log.info({ dataDir: config.dataDir, readOnly: config.readOnly }, 'MCP server ready on stdio');
+  const deps = { config, store, wa, guard };
 
-  await wa.start({ mode: 'serve' });
-  if (wa.status().state === 'not_logged_in') {
-    log.warn('WhatsApp is not linked. Run `npx open-whatsapp-mcp login` first.');
-  }
-
+  const shutdownFns: (() => unknown)[] = [];
   const shutdown = async () => {
+    for (const fn of shutdownFns) await fn();
     await wa.stop();
     store.close();
     process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  process.stdin.on('close', shutdown);
+
+  if (argv.includes('--http')) {
+    const { loadToken, startHttpServer } = await import('./http.js');
+    const { token, generated } = loadToken(config);
+    const server = await startHttpServer({ ...deps, log }, token);
+    shutdownFns.push(() => new Promise((r) => server.close(r)));
+    const where = `http://${config.http.host === '0.0.0.0' ? 'localhost' : config.http.host}:${config.http.port}`;
+    process.stderr.write([
+      `open-whatsapp-mcp ${SERVER_VERSION} is running over HTTP.`,
+      `  MCP endpoint: ${where}/mcp   (send "Authorization: Bearer <token>")`,
+      `  or:           ${where}/mcp/<token>`,
+      `  Health:       ${where}/health`,
+      generated ? `  A new token was saved to ${join(config.dataDir, 'http-token')}. Show it any time with: open-whatsapp-mcp token` : `  Token: run "open-whatsapp-mcp token" to see it.`,
+      '',
+    ].join('\n'));
+  } else {
+    const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
+    const { createServer } = await import('./tools.js');
+    await createServer(deps).connect(new StdioServerTransport());
+    process.stdin.on('close', shutdown);
+    log.info({ dataDir: config.dataDir, readOnly: config.readOnly }, 'MCP server ready on stdio');
+  }
+
+  await wa.start({ mode: 'serve' });
+  if (wa.status().state === 'not_logged_in') {
+    log.warn('WhatsApp is not linked. Run `open-whatsapp-mcp login` first.');
+  }
+  shutdownFns.push(startScheduler({ ...deps, log }));
 }
 
 main().catch((e) => {

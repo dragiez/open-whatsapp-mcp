@@ -13,6 +13,16 @@ export interface Config {
   /** IANA time zone used when showing timestamps. */
   timeZone: string;
   logLevel: string;
+  /** Ask the user to approve every send through the MCP client (needs a client that supports it). */
+  confirmSends: boolean;
+  /** Where downloaded media is saved. */
+  mediaDir: string;
+  http: {
+    port: number;
+    host: string;
+    /** Required on every HTTP request. Generated and saved on first run if not given. */
+    token: string | null;
+  };
 }
 
 const truthy = (v: string | undefined) => !!v && ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
@@ -40,5 +50,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     maxSendsPerHour,
     timeZone: flag('tz') ?? env.WHATSAPP_MCP_TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     logLevel: argv.includes('--debug') ? 'debug' : (env.WHATSAPP_MCP_LOG_LEVEL ?? 'warn'),
+    confirmSends: argv.includes('--confirm-sends') || truthy(env.WHATSAPP_MCP_CONFIRM_SENDS),
+    mediaDir: resolve(flag('media-dir') ?? env.WHATSAPP_MCP_MEDIA_DIR ?? join(dataDir, 'media')),
+    http: {
+      port: Number.parseInt(flag('port') ?? env.WHATSAPP_MCP_PORT ?? env.PORT ?? '3000', 10) || 3000,
+      host: flag('host') ?? env.WHATSAPP_MCP_HOST ?? '127.0.0.1',
+      token: flag('token') ?? env.WHATSAPP_MCP_TOKEN ?? null,
+    },
   };
 }

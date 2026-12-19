@@ -27,12 +27,15 @@ export class SendGuard {
     return this.allowed.some((a) => idOf(a) === target);
   }
 
-  /** Throws a readable error if this send should not happen. */
-  check(jid: string) {
+  /**
+   * Throws a readable error if this send should not happen.
+   * Pass rateLimit: false to check only the allowlist (scheduling counts when it actually sends).
+   */
+  check(jid: string, opts: { rateLimit?: boolean } = {}) {
     if (!this.isAllowed(jid)) {
       throw new Error(`Sending to ${idOf(jid)} is blocked: it is not on the allowlist (WHATSAPP_MCP_ALLOW).`);
     }
-    if (this.maxPerHour > 0) {
+    if (opts.rateLimit !== false && this.maxPerHour > 0) {
       const hourAgo = this.now() - 3_600_000;
       this.sent = this.sent.filter((t) => t > hourAgo);
       if (this.sent.length >= this.maxPerHour) {
@@ -41,11 +44,12 @@ export class SendGuard {
     }
   }
 
-  record(entry: { to: string; text: string; ok: boolean; error?: string; id?: string }) {
+  record(entry: { action?: string; to: string; text: string; ok: boolean; error?: string; id?: string }) {
     if (entry.ok) this.sent.push(this.now());
     if (!this.auditPath) return;
     try {
-      appendFileSync(this.auditPath, `${JSON.stringify({ at: new Date(this.now()).toISOString(), action: 'send_message', ...entry })}\n`);
+      const { action = 'send_message', ...rest } = entry;
+      appendFileSync(this.auditPath, `${JSON.stringify({ at: new Date(this.now()).toISOString(), action, ...rest })}\n`);
     } catch {
       /* the audit log must never break sending */
     }

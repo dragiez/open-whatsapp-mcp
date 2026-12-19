@@ -5,14 +5,18 @@ import { seed, setup } from './helpers.js';
 test('lists all tools, including send_message by default', async () => {
   const { client } = await setup();
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['get_messages', 'list_chats', 'search_contacts', 'search_messages', 'send_message', 'whatsapp_status']);
+  assert.deepEqual(tools.map((t) => t.name).sort(), [
+    'cancel_scheduled_message', 'download_media', 'get_group_info', 'get_messages', 'list_chats', 'list_scheduled_messages',
+    'react_to_message', 'schedule_message', 'search_contacts', 'search_messages', 'send_message', 'whatsapp_status',
+  ]);
   assert.equal(tools.find((t) => t.name === 'list_chats')?.annotations?.readOnlyHint, true);
 });
 
-test('read-only mode removes send_message entirely', async () => {
+test('read-only mode removes every tool that sends something', async () => {
   const { client } = await setup({ readOnly: true });
-  const { tools } = await client.listTools();
-  assert.ok(!tools.some((t) => t.name === 'send_message'));
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  for (const t of ['send_message', 'react_to_message', 'schedule_message', 'cancel_scheduled_message']) assert.ok(!names.includes(t), t);
+  assert.ok(names.includes('download_media'));
 });
 
 test('list_chats shows newest first with names and previews', async () => {
@@ -31,8 +35,8 @@ test('get_messages returns a chat in order with sender names', async () => {
   seed(store);
   const { text } = await call('get_messages', { chat: '120363000000000001@g.us' });
   assert.match(text, /Sara: Assignment deadline moved to Friday/);
-  assert.match(text, /Ali Khan: \[image\]/);
-  assert.ok(text.indexOf('Assignment') < text.indexOf('[image]'));
+  assert.match(text, /Ali Khan: \[image, use download_media\]/);
+  assert.ok(text.indexOf('Assignment') < text.indexOf('[image'));
 });
 
 test('get_messages accepts a plain phone number', async () => {

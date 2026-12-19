@@ -49,3 +49,21 @@ test('parseMessage reads text, captions, groups and skips noise', () => {
   const del = parseMessage(msg({ key: { remoteJid: 'a@s.whatsapp.net', id: '6' }, message: { protocolMessage: { type: 0, key: { id: '1' } } } }));
   assert.deepEqual(del, { kind: 'delete', chatJid: 'a@s.whatsapp.net', id: '1' });
 });
+
+test('a v0.1 database is upgraded in place without losing messages', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { DatabaseSync } = await import('node:sqlite');
+  const path = join(mkdtempSync(join(tmpdir(), 'owm-db-')), 'messages.db');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE messages (chat_jid TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, sender_jid TEXT,
+    ts INTEGER NOT NULL, type TEXT NOT NULL, text TEXT, quoted_id TEXT, PRIMARY KEY (chat_jid, id));
+    INSERT INTO messages VALUES ('a@s.whatsapp.net', 'OLD', 0, 'a@s.whatsapp.net', 5, 'text', 'from v0.1', NULL);`);
+  old.close();
+  const s = new Store(path);
+  assert.equal(s.getMessages('a@s.whatsapp.net', { limit: 5 })[0].text, 'from v0.1');
+  s.upsertMessage({ chatJid: 'a@s.whatsapp.net', id: 'NEW', fromMe: false, senderJid: null, timestamp: 6, type: 'image', text: null, quotedId: null }, '{"x":1}');
+  assert.equal(s.getMessageRef('a@s.whatsapp.net', 'NEW')?.raw, '{"x":1}');
+  s.close();
+});

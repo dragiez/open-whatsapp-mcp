@@ -1,3 +1,4 @@
+import { chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 export interface StoredMessage {
@@ -22,6 +23,24 @@ export interface ChatRow {
   lastFromMe: boolean | null;
 }
 
+export interface ScheduledRow {
+  id: number;
+  jid: string;
+  text: string;
+  sendAt: number;
+  status: 'pending' | 'sending' | 'sent' | 'failed' | 'cancelled';
+  error: string | null;
+}
+
+const toScheduled = (r: Record<string, unknown>): ScheduledRow => ({
+  id: r.id as number,
+  jid: r.jid as string,
+  text: r.text as string,
+  sendAt: r.send_at as number,
+  status: r.status as ScheduledRow['status'],
+  error: (r.error as string) ?? null,
+});
+
 export interface ContactRow {
   jid: string;
   name: string | null;
@@ -38,6 +57,10 @@ export class Store {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    if (path !== ':memory:') {
+      // Your chats live here. Keep the file readable only by you (no effect on Windows).
+      try { chmodSync(path, 0o600); } catch { /* not supported here */ }
+    }
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
@@ -71,7 +94,21 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages (chat_jid, ts);
       CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages (ts);
+      CREATE TABLE IF NOT EXISTS scheduled (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        jid TEXT NOT NULL,
+        text TEXT NOT NULL,
+        send_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        sent_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled (status, send_at);
     `);
+    // v0.2: media messages keep the raw message so they can be downloaded later.
+    const cols = (this.db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('raw')) this.db.exec('ALTER TABLE messages ADD COLUMN raw TEXT');
   }
 
   close() {
@@ -207,16 +244,17 @@ export class Store {
 
   // ---------- messages ----------
 
-  upsertMessage(m: Omit<StoredMessage, 'senderName'>) {
+  upsertMessage(m: Omit<StoredMessage, 'senderName'>, raw: string | null = null) {
     const chat = this.canonical(m.chatJid)!;
     const sender = this.canonical(m.senderJid);
     this.db.prepare(`
-      INSERT INTO messages (chat_jid, id, from_me, sender_jid, ts, type, text, quoted_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO messages (chat_jid, id, from_me, sender_jid, ts, type, text, quoted_id, raw)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(chat_jid, id) DO UPDATE SET
         text = COALESCE(excluded.text, messages.text),
-        type = excluded.type
-    `).run(chat, m.id, m.fromMe ? 1 : 0, sender, m.timestamp, m.type, m.text, m.quotedId);
+        type = excluded.type,
+        raw = COALESCE(excluded.raw, messages.raw)
+    `).run(chat, m.id, m.fromMe ? 1 : 0, sender, m.timestamp, m.type, m.text, m.quotedId, raw);
     this.upsertChat({ jid: chat, lastTimestamp: m.timestamp });
   }
 
@@ -268,6 +306,58 @@ export class Store {
       WHERE m.text LIKE ? ${extra}
       ORDER BY m.ts DESC LIMIT ?`).all(...params) as Record<string, unknown>[];
     return rows.map(this.mapRow);
+  }
+
+  /** What's needed to point at an existing message (for replies, reactions and downloads). */
+  getMessageRef(chatJid: string, id: string): { chatJid: string; fromMe: boolean; senderJid: string | null; type: string; text: string | null; raw: string | null } | null {
+    const r = this.db.prepare('SELECT chat_jid, from_me, sender_jid, type, text, raw FROM messages WHERE chat_jid = ? AND id = ?')
+      .get(this.canonical(chatJid), id) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return {
+      chatJid: r.chat_jid as string,
+      fromMe: r.from_me === 1,
+      senderJid: (r.sender_jid as string) ?? null,
+      type: r.type as string,
+      text: (r.text as string) ?? null,
+      raw: (r.raw as string) ?? null,
+    };
+  }
+
+  /** Find a message by id alone, for when the caller doesn't know the chat. */
+  findChatOfMessage(id: string): string | null {
+    const r = this.db.prepare('SELECT chat_jid FROM messages WHERE id = ? LIMIT 1').get(id) as { chat_jid: string } | undefined;
+    return r?.chat_jid ?? null;
+  }
+
+  // ---------- scheduled messages ----------
+
+  addScheduled(jid: string, text: string, sendAt: number, now = Math.floor(Date.now() / 1000)): number {
+    const r = this.db.prepare('INSERT INTO scheduled (jid, text, send_at, created_at) VALUES (?, ?, ?, ?)').run(jid, text, sendAt, now);
+    return Number(r.lastInsertRowid);
+  }
+
+  listScheduled(includeDone = false): ScheduledRow[] {
+    const rows = this.db.prepare(`SELECT * FROM scheduled ${includeDone ? '' : "WHERE status = 'pending'"} ORDER BY send_at LIMIT 200`).all() as Record<string, unknown>[];
+    return rows.map(toScheduled);
+  }
+
+  dueScheduled(now: number): ScheduledRow[] {
+    return (this.db.prepare("SELECT * FROM scheduled WHERE status = 'pending' AND send_at <= ? ORDER BY send_at").all(now) as Record<string, unknown>[]).map(toScheduled);
+  }
+
+  /** Only pending messages can be cancelled. Returns true if one was. */
+  cancelScheduled(id: number): boolean {
+    return Number(this.db.prepare("UPDATE scheduled SET status = 'cancelled' WHERE id = ? AND status = 'pending'").run(id).changes) > 0;
+  }
+
+  /** Claim a pending message before sending, so two loops can never send it twice. */
+  claimScheduled(id: number): boolean {
+    return Number(this.db.prepare("UPDATE scheduled SET status = 'sending' WHERE id = ? AND status = 'pending'").run(id).changes) > 0;
+  }
+
+  finishScheduled(id: number, result: { ok: true; sentId: string } | { ok: false; error: string }) {
+    if (result.ok) this.db.prepare("UPDATE scheduled SET status = 'sent', sent_id = ? WHERE id = ?").run(result.sentId, id);
+    else this.db.prepare("UPDATE scheduled SET status = 'failed', error = ? WHERE id = ?").run(result.error, id);
   }
 
   stats() {

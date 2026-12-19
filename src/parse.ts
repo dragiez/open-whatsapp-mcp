@@ -62,8 +62,10 @@ function quotedIdOf(content: proto.IMessage | null | undefined): string | null {
   return inner?.contextInfo?.stanzaId ?? null;
 }
 
+export const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'document', 'sticker']);
+
 export type ParsedEvent =
-  | { kind: 'message'; message: Omit<StoredMessage, 'senderName'>; pushName: string | null }
+  | { kind: 'message'; message: Omit<StoredMessage, 'senderName'>; pushName: string | null; hasMedia: boolean }
   | { kind: 'edit'; chatJid: string; id: string; text: string }
   | { kind: 'delete'; chatJid: string; id: string }
   | { kind: 'skip' };
@@ -97,16 +99,18 @@ export function parseMessage(msg: WAMessage): ParsedEvent {
   const fromMe = !!key.fromMe;
   const senderJid = fromMe ? null : isGroup ? key.participant ?? null : chatJid;
 
+  const typeName = TYPE_NAMES[type] ?? type.replace(/Message$/, '');
   return {
     kind: 'message',
     pushName: fromMe ? null : msg.pushName ?? null,
+    hasMedia: MEDIA_TYPES.has(typeName),
     message: {
       chatJid,
       id: key.id,
       fromMe,
       senderJid,
       timestamp: toNumber(msg.messageTimestamp as number) || Math.floor(Date.now() / 1000),
-      type: TYPE_NAMES[type] ?? type.replace(/Message$/, ''),
+      type: typeName,
       text: textOf(content),
       quotedId: quotedIdOf(content),
     },
