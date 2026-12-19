@@ -1,90 +1,103 @@
-# open-whatsapp-mcp
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.png">
+  <img src="docs/assets/banner.png" width="100%" alt="open-whatsapp-mcp | Your WhatsApp, inside Claude.">
+</picture>
 
-Use your WhatsApp from Claude, Cursor, or any other MCP client. Ask things like:
+Read, search, and send WhatsApp messages from your own account in Claude, Cursor, or any other MCP client.
 
-> "What did the uni group decide about the deadline?"
-> "Summarise everything Ali sent me this week."
-> "Reply to Sara and tell her I'll be 10 minutes late."
+![Node.js 22.13 or newer](https://img.shields.io/badge/Node.js-22.13%2B-176548)
+![MIT license](https://img.shields.io/badge/license-MIT-6244b8)
 
-It's one `npx` command. No Go, no Python, no QR codes in a terminal, and nothing leaves your machine except the WhatsApp connection itself.
+> What did the uni group decide about the deadline?
+>
+> Find the message with the door code for the rehearsal room.
+>
+> Tell the house chat I’ll pick up milk on my way home.
 
-<!-- TODO: add demo.gif here -->
+![Illustration of Claude using list_chats and get_messages to find the uni group's Friday deadline](docs/assets/demo-mockup.png)
+<!-- TODO: replace with a real screen recording (demo.gif) -->
 
 ## Why this one
 
-There are a few WhatsApp MCP servers already. Most need you to clone a repo, build a Go bridge, install a Python toolchain, and keep two processes running. This one is different:
-
-- **One command.** `npx open-whatsapp-mcp login`, then add it to your client. That's it.
-- **Pairing code login.** Type your number, enter an 8-character code on your phone. No QR scanning.
-- **Safety built in.** Read-only mode, a send allowlist, an hourly send limit, and an audit log of every message the AI sends. Message contents are labelled as untrusted, so the model is told not to follow instructions hidden inside someone's message.
-- **Doesn't steal your notifications.** It links as a quiet device, so your phone keeps buzzing like normal.
-- **Local storage.** Messages go into a SQLite file on your own machine. Nothing to compile, it uses the database built into Node.
+- Run it with `npx`. Skip the clone, Go bridge build, and Python setup.
+- One TypeScript process handles WhatsApp and MCP. Your client starts it for you.
+- Messages live in local SQLite. Node ships `node:sqlite`, so there's no database driver to compile.
+- Your phone keeps buzzing. It links as a quiet device, so it doesn't mark you online or swallow your notifications.
+- Just here to catch up? Start with [read-only mode](#safety-settings) and the client never sees a send tool.
 
 ## Quick start
 
-You need **Node.js 22.13 or newer**.
+You'll need **Node.js 22.13+** and WhatsApp on your phone.
 
-### 1. Link your WhatsApp (once)
+### 1. Link your phone
 
-```bash
+```sh
 npx open-whatsapp-mcp login
 ```
 
-It asks for your number with country code (for example `923001234567`) and prints a code like `ABCD-EFGH`. On your phone, go to **WhatsApp > Settings > Linked devices > Link a device > Link with phone number instead** and type it in.
+Type your phone number. In WhatsApp, open **Linked devices > Link a device > Link with phone number instead**. Enter the eight characters shown in your terminal.
 
-It then syncs your recent chats for up to a minute and exits.
+![Pairing in three steps. Run login, get a code like ABCD-EFGH, then enter it on your phone.](docs/assets/pairing.png)
 
 Prefer a QR code? Run `npx open-whatsapp-mcp login --qr`.
 
-### 2. Add it to your client
+### 2. Pick one client
 
-**Claude Desktop** (`claude_desktop_config.json`):
+**Claude Desktop** · Open [the desktop config](https://modelcontextprotocol.io/docs/develop/connect-local-servers) and add this to `claude_desktop_config.json`. If you already have an `mcpServers` section, add just the `whatsapp` entry. Restart Claude Desktop.
 
 ```json
 {
   "mcpServers": {
-    "whatsapp": {
-      "command": "npx",
-      "args": ["-y", "open-whatsapp-mcp"]
-    }
+    "whatsapp": { "command": "npx", "args": ["-y", "open-whatsapp-mcp"] }
   }
 }
 ```
 
-**Claude Code:**
+**Claude Code** · `--scope user` makes it available in every project. Leave it off to add it to the current project only ([docs](https://code.claude.com/docs/en/mcp)).
 
-```bash
-claude mcp add whatsapp -- npx -y open-whatsapp-mcp
+```sh
+claude mcp add --scope user whatsapp -- npx -y open-whatsapp-mcp
 ```
 
-**Cursor** (`~/.cursor/mcp.json`): same JSON as Claude Desktop.
+**Cursor** · Add this to `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` for one project ([docs](https://cursor.com/docs/mcp)).
 
-Restart the client and ask it to check your WhatsApp status.
+```json
+{
+  "mcpServers": {
+    "whatsapp": { "command": "npx", "args": ["-y", "open-whatsapp-mcp"] }
+  }
+}
+```
+
+Try asking “Which WhatsApp chats were active today?”
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `whatsapp_status` | Connection state, linked account, how much is stored, which safety settings are on |
-| `list_chats` | Recent chats with last message, unread count, filters for groups or unread |
-| `get_messages` | Read a chat in order, from a date, or page further back |
-| `search_messages` | Search message text across all chats or one chat |
-| `search_contacts` | Find a person or group by name or number |
-| `send_message` | Send a text, optionally as a reply. Removed entirely in read-only mode |
+| `whatsapp_status` | Check the WhatsApp connection. |
+| `list_chats` | List chats so you can pick a conversation. |
+| `get_messages` | Read messages from one chat. |
+| `search_messages` | Find text in stored messages. |
+| `search_contacts` | Look up a contact. |
+| `send_message` | Send a text from your account. |
 
 ## Safety settings
 
-Pass these as flags in `args`, or as environment variables in your client config.
+Add these to `args` in your client config, or set the environment variable instead.
 
-| Flag | Env var | Default | What it does |
-| --- | --- | --- | --- |
-| `--read-only` | `WHATSAPP_MCP_READ_ONLY=1` | off | The send tool doesn't exist at all |
-| `--allow 923001234567,1203...@g.us` | `WHATSAPP_MCP_ALLOW` | anyone | Only these numbers or chats can receive messages |
-| `--max-sends-per-hour 10` | `WHATSAPP_MCP_MAX_SENDS_PER_HOUR` | 30 | Stops a runaway agent from spamming. `0` turns it off |
-| `--tz Asia/Karachi` | `WHATSAPP_MCP_TZ` | system | Time zone for timestamps |
-| `--data-dir ~/wa` | `WHATSAPP_MCP_DIR` | `~/.open-whatsapp-mcp` | Where the session, database and audit log live |
+| Flag | Env var | Effect |
+| --- | --- | --- |
+| `--read-only` | `WHATSAPP_MCP_READ_ONLY=1` | Removes `send_message` from the tool list entirely. |
+| `--allow 923001234567,120363...@g.us` | `WHATSAPP_MCP_ALLOW` | Only these numbers or chat ids can receive messages. Comma separated. |
+| `--max-sends-per-hour 10` | `WHATSAPP_MCP_MAX_SENDS_PER_HOUR` | Caps sends per hour. Defaults to 30. `0` turns the cap off. |
+| `--tz Asia/Karachi` | `WHATSAPP_MCP_TZ` | Time zone for timestamps. Defaults to your system's. |
+| `--data-dir ~/wa` | `WHATSAPP_MCP_DIR` | Where the session, messages and audit log live. Defaults to `~/.open-whatsapp-mcp`. |
 
-Example, read-only:
+Two things are always on: every send attempt, allowed or blocked, goes into `audit.log` in the data folder, and message text is labelled as untrusted so the model can tell chat content apart from your instructions.
+
+For read-only access, use this config in Claude Desktop or Cursor.
 
 ```json
 {
@@ -97,46 +110,52 @@ Example, read-only:
 }
 ```
 
-Every send attempt (successful or blocked) is written to `audit.log` in the data folder.
+## How it works
 
-## Good to know
+![WhatsApp connects through Baileys to a local SQLite store. Messages sent from Claude or Cursor pass through safety checks before reaching WhatsApp.](docs/assets/how-it-works.svg)
 
-- **History.** It stores what WhatsApp syncs when you first link, plus everything that arrives while the server is running. If your MCP client is closed, new messages aren't saved until it opens again. An always-on mode for a VPS is on the roadmap.
-- **One connection per data folder.** Don't run two copies against the same folder at once.
-- **This is unofficial.** It uses [Baileys](https://github.com/WhiskeySockets/Baileys), which talks to WhatsApp the same way WhatsApp Web does. It isn't affiliated with or endorsed by WhatsApp or Meta. Automated or bulk messaging can get a number banned, so use it for your own normal messaging, not marketing.
-- **Your data stays local.** The session keys and messages are in the data folder. Treat it like a password. `npx open-whatsapp-mcp logout` unlinks the device and deletes the session.
+The server links as a quiet device. It sets Baileys' `markOnlineOnConnect` option to `false`, so connecting doesn't mark you online and silence notifications on your phone.
 
 ## Other commands
 
-```bash
-npx open-whatsapp-mcp status   # is it linked, how much is stored
+```sh
+npx open-whatsapp-mcp status   # is it linked, and how much is stored
 npx open-whatsapp-mcp logout   # unlink this device and delete the session
 npx open-whatsapp-mcp --help
 ```
 
+## Good to know
+
+- **History has gaps.** You get the history WhatsApp syncs when you first link, plus messages received while the server is running. A search can miss messages you can see on your phone.
+- **One connection per data folder.** Close the first client before starting another with the same folder.
+- **Keep the data folder private.** It holds your session and message history. Keep it out of Git. Messages returned by tools are also visible to your MCP client.
+- **This is an unofficial integration.** It's unaffiliated with WhatsApp or Meta. Bulk messaging can get your number banned.
+
 ## Roadmap
 
-- [ ] Images, voice notes and documents (download, plus voice note transcription)
-- [ ] Remote mode over HTTP so it can run 24/7 on a server and work with Claude on the web and phone
-- [ ] Docker image
+- [ ] Media and voice notes
+- [ ] Remote HTTP mode for a VPS
+- [ ] Docker
 - [ ] Scheduled messages
-- [ ] Group tools (members, admins, mentions)
-- [ ] Optional "ask before every send" confirmation
+- [ ] Group tools
+- [ ] Optional confirmation before sending
 
-Ideas and PRs are welcome. Open an issue first for anything big.
+## Contributing
+
+For bugs, include your Node version, MCP client, and steps to reproduce. Replace private messages and phone numbers with made-up examples. Never attach your session files or pairing code.
 
 ## Development
 
-```bash
+```sh
 git clone https://github.com/dragiez/open-whatsapp-mcp
 cd open-whatsapp-mcp
 npm install
-npm test          # runs against a fake WhatsApp connection, no phone needed
+npm test          # uses a fake WhatsApp connection, no phone needed
 npm run lint
 npm run build
-npm run dev -- login
 ```
 
 ## License
 
 MIT
+
