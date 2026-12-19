@@ -5,3 +5,4 @@ dist/
 session/
 audit.log
 .env
+dev-data/

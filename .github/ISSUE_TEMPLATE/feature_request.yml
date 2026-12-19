@@ -1,0 +1,22 @@
+name: Feature request
+description: An idea for a new tool or setting
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to be able to do?
+      description: Describe it as something you'd ask Claude, e.g. "Summarise every voice note from my family group this week".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How do you picture it working?
+      description: A new tool, a new option on an existing one, a setting...
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: If this sends anything to other people, it should respect read-only mode, the allowlist and the send limit.

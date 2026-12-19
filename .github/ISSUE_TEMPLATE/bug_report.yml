@@ -1,0 +1,58 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste your session files, the HTTP token, real phone numbers or private messages.** Swap in made-up ones.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `npx open-whatsapp-mcp login`
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options:
+        - Linking / login (QR or pairing code)
+        - Reading or searching messages
+        - Sending, reactions or scheduling
+        - Media downloads
+        - HTTP mode or Docker
+        - Install / npx
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: open-whatsapp-mcp version
+      description: Output of `npx open-whatsapp-mcp --version`
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, Node version and MCP client
+      placeholder: Windows 11, Node 22.14, Claude Desktop
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run the command again with `--debug` and paste the relevant part. Remove phone numbers and message text first.
+      render: text
