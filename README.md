@@ -37,11 +37,11 @@ You'll need **Node.js 22.13+** and WhatsApp on your phone.
 npx open-whatsapp-mcp login
 ```
 
-Type your phone number. In WhatsApp, open **Linked devices > Link a device > Link with phone number instead**. Enter the eight characters shown in your terminal.
+A QR code shows up in your terminal. On your phone, open **WhatsApp > Settings > Linked devices > Link a device** and scan it. If the QR is cut off, make the terminal window bigger.
 
-![Pairing in three steps. Run login, get a code like ABCD-EFGH, then enter it on your phone.](docs/assets/pairing.png)
+![Linking in three steps. Run login, a QR code appears, then scan it from Linked devices on your phone.](docs/assets/pairing.png)
 
-**Phone says "Couldn't link device"?** Some WhatsApp accounts refuse pairing codes but link fine with a QR code. Run `npx open-whatsapp-mcp login --qr` and scan it from **Linked devices > Link a device**.
+**Can't scan?** Use a pairing code instead: `npx open-whatsapp-mcp login --code`. Type your number, then on your phone pick **Link with phone number instead** and enter the 8-character code. Some accounts refuse pairing codes and show "Couldn't link device". If that happens, go back to the QR.
 
 ### 2. Pick one client
 

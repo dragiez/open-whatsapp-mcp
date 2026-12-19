@@ -11,7 +11,8 @@ process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
 const HELP = `open-whatsapp-mcp: use your WhatsApp from Claude and other MCP clients
 
 Usage:
-  npx open-whatsapp-mcp login [--phone 923001234567] [--qr]   Link your WhatsApp (one time)
+  npx open-whatsapp-mcp login                                 Link your WhatsApp by scanning a QR code (one time)
+  npx open-whatsapp-mcp login --code [--phone 923001234567]   Link with a pairing code instead of a QR
   npx open-whatsapp-mcp                                       Run the MCP server (stdio)
   npx open-whatsapp-mcp logout                                Unlink and delete the local session
   npx open-whatsapp-mcp status                                Show what is stored locally

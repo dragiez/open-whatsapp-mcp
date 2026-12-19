@@ -77,6 +77,56 @@ def banner(dark: bool):
 </svg>"""
 
 
+def fake_qr(x, y, size, color):
+    """A QR-looking pattern for illustration only. Random modules, so it doesn't scan."""
+    import random
+    rng = random.Random(7)
+    n = 25
+    c = size / n
+    parts = [f'<rect x="{x - c}" y="{y - c}" width="{size + 2 * c}" height="{size + 2 * c}" rx="{c}" fill="#ffffff"/>']
+    finder = [(0, 0), (n - 7, 0), (0, n - 7)]
+
+    def in_finder(i, j):
+        return any(fx - 1 <= i <= fx + 7 and fy - 1 <= j <= fy + 7 for fx, fy in finder)
+
+    for i in range(n):
+        for j in range(n):
+            if not in_finder(i, j) and rng.random() < 0.48:
+                parts.append(f'<rect x="{x + i * c:.1f}" y="{y + j * c:.1f}" width="{c + 0.3:.1f}" height="{c + 0.3:.1f}" fill="{color}"/>')
+    for fx, fy in finder:
+        for k, fill in ((0, color), (1, "#ffffff"), (2, color)):
+            parts.append(f'<rect x="{x + (fx + k) * c:.1f}" y="{y + (fy + k) * c:.1f}" width="{(7 - 2 * k) * c:.1f}" height="{(7 - 2 * k) * c:.1f}" fill="{fill}"/>')
+    return "\n".join(parts)
+
+
+def steps():
+    """Three-step strip showing QR linking."""
+    W, H = 1500, 386
+    bg, card, mint, white, grey = "#111827", "#1f2a40", "#62edbb", "#ffffff", "#c3cbe0"
+    titles = ["Run the login command", "A QR code appears", "Scan it on your phone"]
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
+           f'<rect width="{W}" height="{H}" rx="24" fill="{bg}"/>']
+    xs = [32, 523, 1014]
+    for n, (x, t) in enumerate(zip(xs, titles), 1):
+        out.append(f'<circle cx="{x + 26}" cy="61" r="26" fill="{mint}"/>')
+        out.append(f'<text x="{x + 26}" y="71" text-anchor="middle" font-family="DM Sans" font-weight="700" font-size="28" fill="{INK}">{n}</text>')
+        out.append(f'<text x="{x + 68}" y="71" font-family="DM Sans" font-weight="700" font-size="28" fill="{white}">{t}</text>')
+        out.append(f'<rect x="{x}" y="112" width="452" height="238" rx="18" fill="{card}"/>')
+    # 1: command
+    out.append(f'<text x="258" y="212" text-anchor="middle" font-family="DejaVu Sans Mono" font-weight="700" font-size="24" fill="{mint}">npx open-whatsapp-mcp login</text>')
+    out.append(f'<text x="258" y="268" text-anchor="middle" font-family="DM Sans" font-size="24" fill="{grey}">Works in any terminal</text>')
+    # 2: QR in a terminal
+    out.append(fake_qr(674, 140, 150, INK))
+    out.append(f'<text x="749" y="330" text-anchor="middle" font-family="DM Sans" font-size="20" fill="{grey}">Example only, scan the one in your terminal</text>')
+    # 3: phone path
+    out.append(f'<text x="1240" y="178" text-anchor="middle" font-family="DM Sans" font-weight="700" font-size="26" fill="{white}">Linked devices</text>')
+    out.append(f'<path d="M1228 200 l12 10 12 -10" stroke="{PURPLE}" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>')
+    out.append(f'<text x="1240" y="248" text-anchor="middle" font-family="DM Sans" font-size="24" fill="{grey}">Link a device</text>')
+    out.append(f'<text x="1240" y="306" text-anchor="middle" font-family="DM Sans" font-weight="700" font-size="26" fill="{mint}">Scan the QR</text>')
+    out.append("</svg>")
+    return "\n".join(out)
+
+
 def main():
     (OUT / "logo.svg").write_text(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">{mark(0, 0, 128)}</svg>\n'
@@ -86,6 +136,9 @@ def main():
         svg.write_text(banner(dark))
         subprocess.run(["rsvg-convert", "-w", "1280", str(svg), "-o", str(OUT / f"{name}.png")], check=True)
     (OUT / "banner.png").write_bytes((OUT / "banner-dark.png").read_bytes())
+    svg = OUT / "src" / "pairing.svg"
+    svg.write_text(steps())
+    subprocess.run(["rsvg-convert", "-w", "1500", str(svg), "-o", str(OUT / "pairing.png")], check=True)
 
 
 if __name__ == "__main__":

@@ -210,7 +210,9 @@ export class WhatsAppClient implements WhatsAppGateway {
         this.state = 'reconnecting';
         // 515 (restart required) is normal right after pairing; reconnect at once.
         const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(30_000, 2000 * 2 ** this.reconnectAttempts++);
-        this.log.warn({ code, delay }, 'connection closed, reconnecting');
+        // 515 right after linking is WhatsApp asking for a normal restart, not a problem.
+        if (code === DisconnectReason.restartRequired) this.log.debug('restart requested by WhatsApp, reconnecting');
+        else this.log.warn({ code, delay }, 'connection closed, reconnecting');
         setTimeout(() => void this.connect(), delay);
       }
     });
