@@ -34,6 +34,7 @@ export async function runLogin(argv: string[], wa: WhatsAppClient, store: Store)
     }
   }
 
+  wa.clearUnfinishedSession();
   out('Connecting to WhatsApp...');
   let historyCount = 0;
   let finishTimer: NodeJS.Timeout | undefined;
@@ -57,6 +58,20 @@ export async function runLogin(argv: string[], wa: WhatsAppClient, store: Store)
       out('  On your phone: WhatsApp > Settings > Linked devices > Link a device >');
       out('  "Link with phone number instead", then type the code above.');
       out('');
+    },
+    onPairingError: (reason, attempt, willRetry) => {
+      const hint = reason === 'rate-overlimit'
+        ? 'WhatsApp says too many link attempts. Wait 10 to 15 minutes before trying again.'
+        : 'WhatsApp turned down the pairing request.';
+      if (willRetry) {
+        out(`${hint} (${reason}) Trying again with a fresh session (${attempt + 1} of 3)...`);
+        return;
+      }
+      out(`${hint} (${reason})`);
+      out('Could not get a pairing code after 3 tries. Check the number has the country code and no leading zero,');
+      out('wait a few minutes, then run login again. You can also try `login --qr` to scan a QR code instead.');
+      store.close();
+      process.exit(1);
     },
     onQr: async (qr) => {
       try {

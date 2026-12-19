@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import makeWASocket, {
   Browsers,
@@ -36,6 +36,7 @@ export interface StartOptions {
   mode: 'login' | 'serve';
   phone?: string;
   onPairingCode?: (code: string) => void;
+  onPairingError?: (reason: string, attempt: number, willRetry: boolean) => void;
   onQr?: (qr: string) => void;
   onOpen?: () => void;
   onHistory?: (count: number) => void;
@@ -47,6 +48,7 @@ export class WhatsAppClient implements WhatsAppGateway {
   private stopped = false;
   private reconnectAttempts = 0;
   private pairingRequested = false;
+  private pairingAttempts = 0;
   private opts: StartOptions | null = null;
   readonly sessionDir: string;
 
@@ -54,8 +56,20 @@ export class WhatsAppClient implements WhatsAppGateway {
     this.sessionDir = join(config.dataDir, 'session');
   }
 
+  /** True only once a phone has actually finished linking, not just when a creds file exists. */
   get isRegistered(): boolean {
-    return existsSync(join(this.sessionDir, 'creds.json'));
+    const file = join(this.sessionDir, 'creds.json');
+    if (!existsSync(file)) return false;
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'))?.registered === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Remove a session that never finished linking, so login starts clean. */
+  clearUnfinishedSession() {
+    if (!this.isRegistered) rmSync(this.sessionDir, { recursive: true, force: true });
   }
 
   status(): GatewayStatus {
@@ -117,7 +131,8 @@ export class WhatsAppClient implements WhatsAppGateway {
     const sock = makeWASocket({
       version,
       logger: this.log.child({ module: 'baileys' }, { level: this.log.level === 'debug' ? 'debug' : 'silent' }) as never,
-      browser: Browsers.macOS('Desktop'),
+      // WhatsApp refuses pairing-code requests from a "Desktop" device, so link as Chrome on macOS.
+      browser: Browsers.macOS('Chrome'),
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, this.log.child({}, { level: 'silent' }) as never),
@@ -141,12 +156,22 @@ export class WhatsAppClient implements WhatsAppGateway {
       const phone = this.opts.phone;
       // Give the socket a moment to finish the handshake before asking for a code.
       setTimeout(async () => {
+        if (this.sock !== sock) return;
         try {
           const code = await sock.requestPairingCode(phone);
           this.opts?.onPairingCode?.(code.match(/.{1,4}/g)?.join('-') ?? code);
         } catch (e) {
-          this.log.error({ err: e }, 'failed to request pairing code');
+          this.log.debug({ err: e }, 'pairing code request failed');
+          this.pairingAttempts++;
+          const reason = (e as Error)?.message ?? String(e);
+          const willRetry = this.pairingAttempts < 3;
+          this.opts?.onPairingError?.(reason, this.pairingAttempts, willRetry);
+          // Drop this socket without triggering the normal reconnect, wipe the half-made session, start fresh.
+          this.sock = null;
+          try { sock.end(undefined); } catch { /* already closed */ }
+          rmSync(this.sessionDir, { recursive: true, force: true });
           this.pairingRequested = false;
+          if (willRetry) setTimeout(() => void this.connect(), 3000);
         }
       }, 3000);
     }
