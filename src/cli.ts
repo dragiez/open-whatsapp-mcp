@@ -22,6 +22,7 @@ Options (or environment variables):
   --allow <list>               WHATSAPP_MCP_ALLOW               Only allow sending to these numbers / chat ids (comma separated)
   --max-sends-per-hour <n>     WHATSAPP_MCP_MAX_SENDS_PER_HOUR  Send limit, default 30, 0 = no limit
   --tz <zone>                  WHATSAPP_MCP_TZ                  Time zone for timestamps, e.g. Asia/Karachi
+  --debug                      WHATSAPP_MCP_LOG_LEVEL=debug     Print detailed connection logs (to find login problems)
 `;
 
 async function main() {

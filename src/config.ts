@@ -39,6 +39,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, argv: string[] 
     allowedRecipients,
     maxSendsPerHour,
     timeZone: flag('tz') ?? env.WHATSAPP_MCP_TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-    logLevel: env.WHATSAPP_MCP_LOG_LEVEL ?? 'warn',
+    logLevel: argv.includes('--debug') ? 'debug' : (env.WHATSAPP_MCP_LOG_LEVEL ?? 'warn'),
   };
 }

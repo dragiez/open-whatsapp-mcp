@@ -29,7 +29,6 @@ export interface WhatsAppGateway {
   lookupNumber(digits: string): Promise<string | null>;
 }
 
-const FALLBACK_VERSION: [number, number, number] = [2, 3000, 1015901307];
 
 export interface StartOptions {
   /** 'login' is allowed to ask for a pairing code; 'serve' never does. */
@@ -116,20 +115,27 @@ export class WhatsAppClient implements WhatsAppGateway {
     this.state = this.state === 'starting' ? 'connecting' : 'reconnecting';
     mkdirSync(this.sessionDir, { recursive: true });
 
-    let version = FALLBACK_VERSION;
+    // Use the newest WhatsApp Web version if we can look it up quickly. If not, leave it to
+    // Baileys, which ships with a recent version. Never fall back to an old hardcoded one:
+    // WhatsApp accepts the pairing code and then refuses to finish linking an outdated client.
+    let version: [number, number, number] | undefined;
     try {
       const res = await Promise.race([
         fetchLatestBaileysVersion(),
-        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 10_000)),
       ]);
-      version = res.version;
+      if (res.isLatest) version = res.version as [number, number, number];
     } catch {
-      this.log.debug('could not fetch latest WA version, using fallback');
+      this.log.debug('could not fetch latest WA version, using the one bundled with Baileys');
     }
 
+    const pairing = this.opts?.mode === 'login' && !!this.opts.phone;
     const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir);
     const sock = makeWASocket({
-      version,
+      ...(version ? { version } : {}),
+      // While linking with a code, keep the connection up long enough to type it in.
+      // Baileys otherwise rotates QR refs and drops the connection after about a minute.
+      ...(pairing ? { qrTimeout: 180_000 } : {}),
       logger: this.log.child({ module: 'baileys' }, { level: this.log.level === 'debug' ? 'debug' : 'silent' }) as never,
       // WhatsApp refuses pairing-code requests from a "Desktop" device, so link as Chrome on macOS.
       browser: Browsers.macOS('Chrome'),
