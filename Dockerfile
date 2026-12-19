@@ -3,7 +3,7 @@
 # Login:  docker run --rm -it -v owm-data:/data open-whatsapp-mcp login
 # Run:    docker run -d -p 127.0.0.1:3000:3000 -v owm-data:/data open-whatsapp-mcp
 
-FROM node:22-slim AS build
+FROM node:25-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,7 +11,7 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim
+FROM node:25-slim
 ENV NODE_ENV=production \
     WHATSAPP_MCP_DIR=/data \
     WHATSAPP_MCP_HOST=0.0.0.0 \
