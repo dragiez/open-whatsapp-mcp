@@ -22,3 +22,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Stay on the current Node LTS. Move to the next LTS on purpose, not to odd-numbered releases.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
