@@ -37,6 +37,14 @@ export async function runLogin(argv: string[], wa: WhatsAppClient, store: Store)
   wa.clearUnfinishedSession();
   out('Connecting to WhatsApp...');
   let historyCount = 0;
+  let codeShown = false;
+  let linked = false;
+  const qrHint = () => {
+    out('');
+    out('If your phone said "Couldn\'t link device", some accounts just refuse pairing codes.');
+    out('Press Ctrl+C, then run:  npx open-whatsapp-mcp login --qr  and scan the QR code instead.');
+    out('');
+  };
   let finishTimer: NodeJS.Timeout | undefined;
 
   const finish = async () => {
@@ -52,11 +60,13 @@ export async function runLogin(argv: string[], wa: WhatsAppClient, store: Store)
     mode: 'login',
     phone,
     onPairingCode: (code) => {
+      codeShown = true;
       out('');
       out(`  Your pairing code:  ${code}`);
       out('');
       out('  On your phone: WhatsApp > Settings > Linked devices > Link a device >');
       out('  "Link with phone number instead", then type the code above.');
+      out('  If WhatsApp says it couldn\'t link, use `login --qr` instead.');
       out('');
     },
     onPairingError: (reason, attempt, willRetry) => {
@@ -83,7 +93,11 @@ export async function runLogin(argv: string[], wa: WhatsAppClient, store: Store)
       }
       out('Scan this in WhatsApp > Linked devices > Link a device.');
     },
+    onCloseBeforeOpen: (code) => {
+      if (codeShown && !linked && code !== 515) qrHint();
+    },
     onOpen: () => {
+      linked = true;
       out('Linked! Syncing your recent chats, this can take up to a minute...');
       // Wait for the first history batches, then stop once things go quiet.
       finishTimer = setTimeout(finish, 45_000);

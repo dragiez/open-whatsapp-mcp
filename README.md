@@ -41,7 +41,7 @@ Type your phone number. In WhatsApp, open **Linked devices > Link a device > Lin
 
 ![Pairing in three steps. Run login, get a code like ABCD-EFGH, then enter it on your phone.](docs/assets/pairing.png)
 
-Prefer a QR code? Run `npx open-whatsapp-mcp login --qr`.
+**Phone says "Couldn't link device"?** Some WhatsApp accounts refuse pairing codes but link fine with a QR code. Run `npx open-whatsapp-mcp login --qr` and scan it from **Linked devices > Link a device**.
 
 ### 2. Pick one client
 

@@ -38,6 +38,8 @@ export interface StartOptions {
   onPairingError?: (reason: string, attempt: number, willRetry: boolean) => void;
   onQr?: (qr: string) => void;
   onOpen?: () => void;
+  /** Called when a connection closes before it ever opened (login only). */
+  onCloseBeforeOpen?: (code: number | undefined) => void;
   onHistory?: (count: number) => void;
 }
 
@@ -197,6 +199,7 @@ export class WhatsAppClient implements WhatsAppGateway {
       if (connection === 'close') {
         if (this.sock !== sock) return;
         const code = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        if (this.state !== 'open') this.opts?.onCloseBeforeOpen?.(code);
         if (code === DisconnectReason.loggedOut) {
           this.state = 'logged_out';
           this.log.error('WhatsApp session was logged out. Run the login command again.');
