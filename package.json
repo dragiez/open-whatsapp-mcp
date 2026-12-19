@@ -1,0 +1,61 @@
+{
+  "name": "open-whatsapp-mcp",
+  "version": "0.1.0",
+  "description": "WhatsApp MCP server for Claude and other AI apps. One npx command, pairing-code login, local storage, safety limits built in.",
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc && chmod +x dist/cli.js",
+    "dev": "tsx src/cli.ts",
+    "test": "tsx --test test/*.test.ts",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "whatsapp",
+    "claude",
+    "baileys",
+    "ai",
+    "llm",
+    "mcp-server"
+  ],
+  "author": "dragiez",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@whiskeysockets/baileys": "^7.2.4",
+    "pino": "^10.4.0",
+    "qrcode-terminal": "^0.12.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.76.0"
+  },
+  "type": "module",
+  "bin": {
+    "open-whatsapp-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dragiez/open-whatsapp-mcp.git"
+  },
+  "homepage": "https://github.com/dragiez/open-whatsapp-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/dragiez/open-whatsapp-mcp/issues"
+  }
+}

@@ -1,0 +1,286 @@
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
+  useMultiFileAuthState,
+  type WAMessage,
+  type WASocket,
+} from '@whiskeysockets/baileys';
+import type { Config } from './config.js';
+import type { Logger } from './logger.js';
+import { parseMessage } from './parse.js';
+import type { Store } from './store.js';
+
+export type ConnectionState = 'starting' | 'connecting' | 'open' | 'reconnecting' | 'not_logged_in' | 'logged_out';
+
+export interface GatewayStatus {
+  state: ConnectionState;
+  me: { jid: string; name: string | null } | null;
+}
+
+/** What the MCP tools need from WhatsApp. Kept small so tests can fake it. */
+export interface WhatsAppGateway {
+  status(): GatewayStatus;
+  sendText(jid: string, text: string, quotedId?: string): Promise<{ id: string; timestamp: number }>;
+  /** Returns the JID for a phone number if it is on WhatsApp, else null. */
+  lookupNumber(digits: string): Promise<string | null>;
+}
+
+const FALLBACK_VERSION: [number, number, number] = [2, 3000, 1015901307];
+
+export interface StartOptions {
+  /** 'login' is allowed to ask for a pairing code; 'serve' never does. */
+  mode: 'login' | 'serve';
+  phone?: string;
+  onPairingCode?: (code: string) => void;
+  onQr?: (qr: string) => void;
+  onOpen?: () => void;
+  onHistory?: (count: number) => void;
+}
+
+export class WhatsAppClient implements WhatsAppGateway {
+  private sock: WASocket | null = null;
+  private state: ConnectionState = 'starting';
+  private stopped = false;
+  private reconnectAttempts = 0;
+  private pairingRequested = false;
+  private opts: StartOptions | null = null;
+  readonly sessionDir: string;
+
+  constructor(private config: Config, private store: Store, private log: Logger) {
+    this.sessionDir = join(config.dataDir, 'session');
+  }
+
+  get isRegistered(): boolean {
+    return existsSync(join(this.sessionDir, 'creds.json'));
+  }
+
+  status(): GatewayStatus {
+    const user = this.sock?.user;
+    return {
+      state: this.state,
+      me: user ? { jid: user.id.replace(/:\d+@/, '@'), name: user.name ?? null } : null,
+    };
+  }
+
+  async start(opts: StartOptions): Promise<void> {
+    this.opts = opts;
+    if (opts.mode === 'serve' && !this.isRegistered) {
+      this.state = 'not_logged_in';
+      return;
+    }
+    await this.connect();
+  }
+
+  async stop() {
+    this.stopped = true;
+    try {
+      this.sock?.end(undefined);
+    } catch {
+      /* already closed */
+    }
+    this.sock = null;
+  }
+
+  async logout() {
+    if (this.sock && this.state === 'open') {
+      try {
+        await this.sock.logout();
+      } catch (e) {
+        this.log.warn({ err: e }, 'logout request failed, removing local session anyway');
+      }
+    }
+    await this.stop();
+    rmSync(this.sessionDir, { recursive: true, force: true });
+  }
+
+  private async connect() {
+    if (this.stopped) return;
+    this.state = this.state === 'starting' ? 'connecting' : 'reconnecting';
+    mkdirSync(this.sessionDir, { recursive: true });
+
+    let version = FALLBACK_VERSION;
+    try {
+      const res = await Promise.race([
+        fetchLatestBaileysVersion(),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
+      ]);
+      version = res.version;
+    } catch {
+      this.log.debug('could not fetch latest WA version, using fallback');
+    }
+
+    const { state, saveCreds } = await useMultiFileAuthState(this.sessionDir);
+    const sock = makeWASocket({
+      version,
+      logger: this.log.child({ module: 'baileys' }, { level: this.log.level === 'debug' ? 'debug' : 'silent' }) as never,
+      browser: Browsers.macOS('Desktop'),
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, this.log.child({}, { level: 'silent' }) as never),
+      },
+      // Keep the phone getting notifications: don't show this device as "online".
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      generateHighQualityLinkPreview: false,
+      connectTimeoutMs: 60_000,
+      defaultQueryTimeoutMs: 60_000,
+      keepAliveIntervalMs: 10_000,
+    });
+    this.sock = sock;
+
+    sock.ev.on('creds.update', saveCreds);
+    this.bindStore(sock);
+
+    const registered = !!state.creds.registered;
+    if (!registered && this.opts?.mode === 'login' && this.opts.phone && !this.pairingRequested) {
+      this.pairingRequested = true;
+      const phone = this.opts.phone;
+      // Give the socket a moment to finish the handshake before asking for a code.
+      setTimeout(async () => {
+        try {
+          const code = await sock.requestPairingCode(phone);
+          this.opts?.onPairingCode?.(code.match(/.{1,4}/g)?.join('-') ?? code);
+        } catch (e) {
+          this.log.error({ err: e }, 'failed to request pairing code');
+          this.pairingRequested = false;
+        }
+      }, 3000);
+    }
+
+    sock.ev.on('connection.update', (u) => {
+      const { connection, lastDisconnect, qr } = u;
+      if (qr && this.opts?.mode === 'login' && !this.opts.phone) this.opts.onQr?.(qr);
+
+      if (connection === 'open') {
+        this.state = 'open';
+        this.reconnectAttempts = 0;
+        this.log.info({ me: sock.user?.id }, 'connected to WhatsApp');
+        void this.loadGroups(sock);
+        this.opts?.onOpen?.();
+      }
+
+      if (connection === 'close') {
+        if (this.sock !== sock) return;
+        const code = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+        if (code === DisconnectReason.loggedOut) {
+          this.state = 'logged_out';
+          this.log.error('WhatsApp session was logged out. Run the login command again.');
+          rmSync(this.sessionDir, { recursive: true, force: true });
+          return;
+        }
+        if (this.stopped) return;
+        this.state = 'reconnecting';
+        // 515 (restart required) is normal right after pairing; reconnect at once.
+        const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(30_000, 2000 * 2 ** this.reconnectAttempts++);
+        this.log.warn({ code, delay }, 'connection closed, reconnecting');
+        setTimeout(() => void this.connect(), delay);
+      }
+    });
+  }
+
+  private async loadGroups(sock: WASocket) {
+    try {
+      const groups = await sock.groupFetchAllParticipating();
+      for (const g of Object.values(groups)) this.store.upsertChat({ jid: g.id, name: g.subject, isGroup: true });
+    } catch (e) {
+      this.log.debug({ err: e }, 'could not load groups');
+    }
+  }
+
+  private saveMessages(messages: WAMessage[]) {
+    for (const msg of messages) {
+      const key = msg.key;
+      // Learn LID <-> phone number pairs from message keys when WhatsApp gives them.
+      if (key?.remoteJid?.endsWith('@lid') && key.remoteJidAlt?.endsWith('@s.whatsapp.net')) {
+        this.store.addLidMapping(key.remoteJid, key.remoteJidAlt);
+      }
+      if (key?.participant?.endsWith('@lid') && key.participantAlt?.endsWith('@s.whatsapp.net')) {
+        this.store.addLidMapping(key.participant, key.participantAlt);
+      }
+      const ev = parseMessage(msg);
+      if (ev.kind === 'message') {
+        this.store.upsertMessage(ev.message);
+        if (ev.pushName && ev.message.senderJid) {
+          this.store.upsertContact({ jid: ev.message.senderJid, notify: ev.pushName });
+        }
+      } else if (ev.kind === 'edit') {
+        this.store.editMessage(ev.chatJid, ev.id, ev.text);
+      } else if (ev.kind === 'delete') {
+        this.store.markDeleted(ev.chatJid, ev.id);
+      }
+    }
+  }
+
+  private bindStore(sock: WASocket) {
+    const s = this.store;
+    sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings }) => {
+      for (const m of lidPnMappings ?? []) s.addLidMapping(m.lid, m.pn);
+      for (const c of contacts) s.upsertContact({ jid: c.phoneNumber ?? c.id, name: c.name, notify: c.notify, lid: c.lid });
+      for (const c of chats) {
+        s.upsertChat({
+          jid: c.id!,
+          name: c.name ?? undefined,
+          lastTimestamp: Number(c.conversationTimestamp ?? 0),
+          unread: c.unreadCount ?? undefined,
+        });
+      }
+      this.saveMessages(messages);
+      this.opts?.onHistory?.(messages.length);
+    });
+    sock.ev.on('lid-mapping.update', (m) => s.addLidMapping(m.lid, m.pn));
+    sock.ev.on('contacts.upsert', (cs) => {
+      for (const c of cs) s.upsertContact({ jid: c.phoneNumber ?? c.id, name: c.name, notify: c.notify, lid: c.lid });
+    });
+    sock.ev.on('contacts.update', (cs) => {
+      for (const c of cs) if (c.id) s.upsertContact({ jid: c.phoneNumber ?? c.id, name: c.name, notify: c.notify, lid: c.lid });
+    });
+    sock.ev.on('chats.upsert', (cs) => {
+      for (const c of cs) {
+        if (c.id) s.upsertChat({ jid: c.id, name: c.name ?? undefined, lastTimestamp: Number(c.conversationTimestamp ?? 0), unread: c.unreadCount ?? undefined });
+      }
+    });
+    sock.ev.on('chats.update', (cs) => {
+      for (const c of cs) {
+        if (!c.id) continue;
+        if (c.id) s.upsertChat({ jid: c.id, name: c.name ?? undefined, lastTimestamp: Number(c.conversationTimestamp ?? 0), unread: c.unreadCount ?? undefined });
+      }
+    });
+    sock.ev.on('groups.upsert', (gs) => {
+      for (const g of gs) s.upsertChat({ jid: g.id, name: g.subject, isGroup: true });
+    });
+    sock.ev.on('groups.update', (gs) => {
+      for (const g of gs) if (g.id && g.subject) s.upsertChat({ jid: g.id, name: g.subject, isGroup: true });
+    });
+    sock.ev.on('messages.upsert', ({ messages }) => this.saveMessages(messages));
+  }
+
+  async sendText(jid: string, text: string, quotedId?: string) {
+    if (!this.sock || this.state !== 'open') throw new Error(`WhatsApp is not connected (state: ${this.state}).`);
+    let quoted: WAMessage | undefined;
+    if (quotedId) {
+      const row = this.store.db
+        .prepare('SELECT from_me, sender_jid, text FROM messages WHERE chat_jid = ? AND id = ?')
+        .get(this.store.canonical(jid), quotedId) as { from_me: number; sender_jid: string | null; text: string | null } | undefined;
+      if (row) {
+        quoted = {
+          key: { remoteJid: jid, id: quotedId, fromMe: row.from_me === 1, participant: row.sender_jid ?? undefined },
+          message: { conversation: row.text ?? '' },
+        };
+      }
+    }
+    const sent = await this.sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+    if (sent) this.saveMessages([sent]);
+    return { id: sent?.key.id ?? '', timestamp: Math.floor(Date.now() / 1000) };
+  }
+
+  async lookupNumber(digits: string): Promise<string | null> {
+    if (!this.sock || this.state !== 'open') throw new Error(`WhatsApp is not connected (state: ${this.state}).`);
+    const res = await this.sock.onWhatsApp(digits);
+    const hit = res?.find((r) => r.exists);
+    return hit ? hit.jid : null;
+  }
+}
