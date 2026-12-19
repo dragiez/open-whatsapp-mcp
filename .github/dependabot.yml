@@ -11,6 +11,9 @@ updates:
     ignore:
       - dependency-name: "@whiskeysockets/baileys"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # typescript-eslint doesn't support TypeScript 7 yet. Lift this once it does.
+      - dependency-name: "typescript"
+        versions: [">=6.1"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
