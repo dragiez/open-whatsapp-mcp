@@ -59,6 +59,8 @@ Use a separate `--data-dir` so you don't touch your normal session, and a spare 
 
 ## Releasing (maintainers)
 
+One-time setup: on npmjs.com, open the package's **Settings > Trusted publishing**, choose GitHub Actions, and enter owner `dragiez`, repository `open-whatsapp-mcp`, workflow `release.yml`. No npm token is stored anywhere.
+
 1. Bump the version in `package.json`, `server.json` (both places) and `SERVER_VERSION` in `src/tools.ts`.
 2. Add a section to `CHANGELOG.md`.
 3. Commit, then `git tag v0.x.y && git push --tags`. The release workflow publishes to npm, the MCP registry and ghcr.io.
