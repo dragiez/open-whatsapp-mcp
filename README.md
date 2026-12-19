@@ -6,6 +6,7 @@
 
 Read, search, and send WhatsApp messages from your own account in Claude, Cursor, or any other MCP client.
 
+[![CI](https://github.com/dragiez/open-whatsapp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dragiez/open-whatsapp-mcp/actions/workflows/ci.yml)
 ![Node.js 22.13 or newer](https://img.shields.io/badge/Node.js-22.13%2B-176548)
 ![MIT license](https://img.shields.io/badge/license-MIT-6244b8)
 
