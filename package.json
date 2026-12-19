@@ -4,7 +4,7 @@
   "description": "Use your WhatsApp from Claude, Cursor or any MCP client. One npx command, pairing-code login, local storage, and safety limits built in.",
   "main": "dist/cli.js",
   "scripts": {
-    "build": "tsc && chmod +x dist/cli.js",
+    "build": "tsc && node -e \"require('fs').chmodSync('dist/cli.js', 0o755)\"",
     "dev": "tsx src/cli.ts",
     "test": "tsx --test test/*.test.ts",
     "lint": "eslint . --max-warnings 0",
