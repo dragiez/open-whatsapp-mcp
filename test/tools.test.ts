@@ -7,7 +7,7 @@ test('lists all tools, including send_message by default', async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     'cancel_scheduled_message', 'download_media', 'get_group_info', 'get_messages', 'list_chats', 'list_scheduled_messages',
-    'react_to_message', 'schedule_message', 'search_contacts', 'search_messages', 'send_message', 'whatsapp_status',
+    'react_to_message', 'schedule_message', 'search_contacts', 'search_messages', 'send_media', 'send_message', 'whatsapp_status',
   ]);
   assert.equal(tools.find((t) => t.name === 'list_chats')?.annotations?.readOnlyHint, true);
 });
@@ -15,7 +15,7 @@ test('lists all tools, including send_message by default', async () => {
 test('read-only mode removes every tool that sends something', async () => {
   const { client } = await setup({ readOnly: true });
   const names = (await client.listTools()).tools.map((t) => t.name);
-  for (const t of ['send_message', 'react_to_message', 'schedule_message', 'cancel_scheduled_message']) assert.ok(!names.includes(t), t);
+  for (const t of ['send_message', 'send_media', 'react_to_message', 'schedule_message', 'cancel_scheduled_message']) assert.ok(!names.includes(t), t);
   assert.ok(names.includes('download_media'));
 });
 

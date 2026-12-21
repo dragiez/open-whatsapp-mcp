@@ -1,5 +1,6 @@
 import { chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import type { MediaType } from './media.js';
 
 export interface StoredMessage {
   chatJid: string;
@@ -30,6 +31,8 @@ export interface ScheduledRow {
   sendAt: number;
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'cancelled';
   error: string | null;
+  filePath: string | null;
+  mediaType: MediaType | null;
 }
 
 const toScheduled = (r: Record<string, unknown>): ScheduledRow => ({
@@ -39,6 +42,8 @@ const toScheduled = (r: Record<string, unknown>): ScheduledRow => ({
   sendAt: r.send_at as number,
   status: r.status as ScheduledRow['status'],
   error: (r.error as string) ?? null,
+  filePath: (r.file_path as string) ?? null,
+  mediaType: (r.media_type as MediaType) ?? null,
 });
 
 export interface ContactRow {
@@ -109,6 +114,10 @@ export class Store {
     // v0.2: media messages keep the raw message so they can be downloaded later.
     const cols = (this.db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
     if (!cols.includes('raw')) this.db.exec('ALTER TABLE messages ADD COLUMN raw TEXT');
+    // scheduled messages may carry a local media file.
+    const scols = (this.db.prepare('PRAGMA table_info(scheduled)').all() as { name: string }[]).map((c) => c.name);
+    if (!scols.includes('file_path')) this.db.exec('ALTER TABLE scheduled ADD COLUMN file_path TEXT');
+    if (!scols.includes('media_type')) this.db.exec('ALTER TABLE scheduled ADD COLUMN media_type TEXT');
   }
 
   close() {
@@ -331,8 +340,16 @@ export class Store {
 
   // ---------- scheduled messages ----------
 
-  addScheduled(jid: string, text: string, sendAt: number, now = Math.floor(Date.now() / 1000)): number {
-    const r = this.db.prepare('INSERT INTO scheduled (jid, text, send_at, created_at) VALUES (?, ?, ?, ?)').run(jid, text, sendAt, now);
+  addScheduled(
+    jid: string,
+    text: string,
+    sendAt: number,
+    now = Math.floor(Date.now() / 1000),
+    media: { filePath: string; mediaType?: MediaType } | null = null,
+  ): number {
+    const r = this.db
+      .prepare('INSERT INTO scheduled (jid, text, send_at, created_at, file_path, media_type) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(jid, text, sendAt, now, media?.filePath ?? null, media?.mediaType ?? null);
     return Number(r.lastInsertRowid);
   }
 

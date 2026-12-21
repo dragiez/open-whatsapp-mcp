@@ -100,8 +100,9 @@ Try asking “Which WhatsApp chats were active today?”
 | Tool | What it does |
 | --- | --- |
 | `send_message` | Send a text, optionally as a reply. |
+| `send_media` | Send a local image, video, audio file or document, with an optional caption or reply. |
 | `react_to_message` | Add or remove an emoji reaction. |
-| `schedule_message` | Send a text later. Times are read in your time zone. |
+| `schedule_message` | Send a text or local media file later. Times are read in your time zone. |
 | `list_scheduled_messages` | See what's waiting to go out. |
 | `cancel_scheduled_message` | Cancel one before it's sent. |
 

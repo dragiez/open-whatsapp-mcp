@@ -1,9 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { idOf, type SendGuard } from './guard.js';
+import { checkMediaFile, MEDIA_TYPES, type MediaType } from './media.js';
 import type { StoredMessage, Store } from './store.js';
 import { parseUserTime } from './time.js';
 import type { WhatsAppGateway } from './whatsapp.js';
@@ -402,6 +403,41 @@ export function createServer(deps: ToolDeps): McpServer {
     );
 
     server.registerTool(
+      'send_media',
+      {
+        title: 'Send a WhatsApp video, image, audio or document',
+        description:
+          'Sends a local file (video, image, audio or document) with an optional caption from the user\'s WhatsApp account. ' +
+          'Only call this when the user clearly asked to send this exact file to this person or group.',
+        inputSchema: {
+          to: z.string().describe('Chat id (…@s.whatsapp.net or …@g.us) or phone number with country code'),
+          file_path: z.string().min(1).describe('Absolute path to a local file'),
+          media_type: z.enum(MEDIA_TYPES).optional().describe('Auto-detected from the file extension if omitted'),
+          caption: z.string().max(4000).optional(),
+          reply_to: z.string().optional().describe('Message id to reply to (from get_messages)'),
+        },
+        annotations: sendAnnotations,
+      },
+      async ({ to, file_path, media_type, caption, reply_to }) => {
+        const nr = notReady(wa);
+        if (nr) return nr;
+        try {
+          const mt = checkMediaFile(file_path, media_type);
+          let at = 0;
+          const preview = `[${mt}: ${basename(file_path)}]${caption ? `\n${caption}` : ''}`;
+          const { jid, id } = await outgoing(to, 'send_media', preview, async (j) => {
+            const res = await wa.sendMedia(j, { filePath: file_path, mediaType: mt, caption, quotedId: reply_to });
+            at = res.timestamp;
+            return res.id;
+          });
+          return ok(`Sent ${mt} ${basename(file_path)} to ${label(jid, store.displayName(jid))} at ${formatTime(at, tz)} (id: ${id}).`);
+        } catch (e) {
+          return fail(`Not sent: ${(e as Error).message}`);
+        }
+      },
+    );
+
+    server.registerTool(
       'react_to_message',
       {
         title: 'React to a message',
@@ -436,28 +472,47 @@ export function createServer(deps: ToolDeps): McpServer {
       {
         title: 'Schedule a message',
         description:
-          'Schedules a text to send later. The server must be running at that time (best with the always-on HTTP mode). ' +
+          'Schedules a text, or a local file (video, image, audio or document) with optional text as its caption, to send later. ' +
+          'The server must be running at that time (best with the always-on HTTP mode). ' +
           'Times without a zone are read in the user\'s time zone. Only when the user asked for it.',
         inputSchema: {
           to: z.string().describe('Chat id or phone number with country code'),
-          text: z.string().min(1).max(4000),
+          text: z.string().max(4000).optional().describe('Message text, or caption when file_path is given'),
           send_at: z.string().describe('When to send, e.g. 2026-12-20 09:00'),
+          file_path: z.string().min(1).optional().describe('Absolute path to a local file to send as media'),
+          media_type: z.enum(MEDIA_TYPES).optional().describe('Auto-detected from the file extension if omitted'),
         },
         annotations: sendAnnotations,
       },
-      async ({ to, text, send_at }) => {
+      async ({ to, text, send_at, file_path, media_type }) => {
+        let mt: MediaType | null = null;
+        try {
+          if (file_path) mt = checkMediaFile(file_path, media_type);
+          else if (!text || !text.trim()) return fail('Not scheduled: provide text, or a file_path.');
+        } catch (e) {
+          return fail(`Not scheduled: ${(e as Error).message}`);
+        }
         const nr = notReady(wa);
         if (nr) return nr;
         const at = parseUserTime(send_at, tz);
         if (at === null) return fail(`Could not read "${send_at}". Use a format like 2026-12-20 09:00.`);
         const now = Math.floor(Date.now() / 1000);
-        if (at < now + 30) return fail(`${formatTime(at, tz)} is in the past or too soon. To send now, use send_message.`);
+        if (at < now + 30) return fail(`${formatTime(at, tz)} is in the past or too soon. To send now, use ${file_path ? 'send_media' : 'send_message'}.`);
         if (at > now + 365 * 86400) return fail('That is more than a year away. Pick a closer time.');
         try {
           const jid = await resolveRecipient(to, wa);
           guard.check(store.canonical(jid) ?? jid, { rateLimit: false });
-          await confirm(`Schedule a message to ${label(jid, store.displayName(jid))} for ${formatTime(at, tz)}:\n\n${text}`);
-          const id = store.addScheduled(store.canonical(jid) ?? jid, text, at);
+          const preview = mt && file_path
+            ? `[${mt}: ${basename(file_path)}]${text ? `\n${text}` : ''}`
+            : (text ?? '');
+          await confirm(`Schedule a message to ${label(jid, store.displayName(jid))} for ${formatTime(at, tz)}:\n\n${preview}`);
+          const id = store.addScheduled(
+            store.canonical(jid) ?? jid,
+            text ?? '',
+            at,
+            undefined,
+            mt && file_path ? { filePath: file_path, mediaType: mt } : null,
+          );
           return ok(`Scheduled #${id} to ${label(jid, store.displayName(jid))} for ${formatTime(at, tz)} (${tz}). Cancel it with cancel_scheduled_message id=${id}.`);
         } catch (e) {
           return fail(`Not scheduled: ${(e as Error).message}`);
@@ -478,7 +533,9 @@ export function createServer(deps: ToolDeps): McpServer {
         if (!rows.length) return ok(include_done ? 'No scheduled messages.' : 'Nothing is waiting to be sent.');
         return ok(rows.map((r) => {
           const extra = r.status === 'failed' && r.error ? ` (${r.error})` : '';
-          return `#${r.id} [${r.status}${extra}] ${formatTime(r.sendAt, tz)} to ${label(r.jid, store.displayName(r.jid))}: ${r.text.replace(/\s+/g, ' ').slice(0, 100)}`;
+          const media = r.filePath ? ` [${r.mediaType ?? 'file'}: ${basename(r.filePath)}]` : '';
+          const snippet = r.text.replace(/\s+/g, ' ').slice(0, 100);
+          return `#${r.id} [${r.status}${extra}] ${formatTime(r.sendAt, tz)} to ${label(r.jid, store.displayName(r.jid))}:${media}${snippet ? ` ${snippet}` : ''}`;
         }).join('\n'));
       },
     );
