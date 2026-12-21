@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { SendGuard } from './guard.js';
 import type { Logger } from './logger.js';
 import type { Store } from './store.js';
@@ -21,15 +22,20 @@ export async function runDueMessages(deps: { store: Store; wa: WhatsAppGateway; 
       store.finishScheduled(row.id, { ok: false, error: 'server was offline at the send time, so it was not sent late' });
       continue;
     }
+    const auditText = row.filePath
+      ? `[${row.mediaType ?? 'file'}: ${basename(row.filePath)}]${row.text ? `\n${row.text}` : ''}`
+      : row.text;
     try {
       guard.check(row.jid);
-      const res = await wa.sendText(row.jid, row.text);
-      guard.record({ action: 'scheduled_message', to: row.jid, text: row.text, ok: true, id: res.id });
+      const res = row.filePath
+        ? await wa.sendMedia(row.jid, { filePath: row.filePath, mediaType: row.mediaType ?? undefined, caption: row.text || undefined })
+        : await wa.sendText(row.jid, row.text);
+      guard.record({ action: 'scheduled_message', to: row.jid, text: auditText, ok: true, id: res.id });
       store.finishScheduled(row.id, { ok: true, sentId: res.id });
       sent++;
     } catch (e) {
       const error = (e as Error).message;
-      guard.record({ action: 'scheduled_message', to: row.jid, text: row.text, ok: false, error });
+      guard.record({ action: 'scheduled_message', to: row.jid, text: auditText, ok: false, error });
       store.finishScheduled(row.id, { ok: false, error });
       log?.warn({ id: row.id, error }, 'scheduled message failed');
     }

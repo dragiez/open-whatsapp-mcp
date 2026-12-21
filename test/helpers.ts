@@ -7,13 +7,14 @@ import { loadConfig, type Config } from '../src/config.js';
 import { SendGuard } from '../src/guard.js';
 import { Store } from '../src/store.js';
 import { createServer } from '../src/tools.js';
-import type { GatewayStatus, GroupInfo, MediaFile, MessageTarget, WhatsAppGateway } from '../src/whatsapp.js';
+import type { GatewayStatus, GroupInfo, MediaFile, MessageTarget, SendMediaOptions, WhatsAppGateway } from '../src/whatsapp.js';
 
 // A 1x1 PNG, so download_media has a real image to hand back.
 export const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 export class FakeWhatsApp implements WhatsAppGateway {
   sent: { jid: string; text: string; quotedId?: string }[] = [];
+  sentMedia: ({ jid: string } & SendMediaOptions)[] = [];
   state: GatewayStatus['state'] = 'open';
   onWhatsApp = new Set<string>(['923001234567', '447700900123']);
 
@@ -23,6 +24,10 @@ export class FakeWhatsApp implements WhatsAppGateway {
   async sendText(jid: string, text: string, quotedId?: string) {
     this.sent.push({ jid, text, quotedId });
     return { id: `SENT${this.sent.length}`, timestamp: 1766120000 };
+  }
+  async sendMedia(jid: string, opts: SendMediaOptions) {
+    this.sentMedia.push({ jid, ...opts });
+    return { id: `MEDIA${this.sentMedia.length}`, timestamp: 1766120000 };
   }
   async lookupNumber(digits: string) {
     return this.onWhatsApp.has(digits) ? `${digits}@s.whatsapp.net` : null;

@@ -13,6 +13,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import type { Config } from './config.js';
 import type { Logger } from './logger.js';
+import { mediaPayload, type MediaType } from './media.js';
 import { parseMessage } from './parse.js';
 import type { Store } from './store.js';
 
@@ -27,6 +28,7 @@ export interface GatewayStatus {
 export interface WhatsAppGateway {
   status(): GatewayStatus;
   sendText(jid: string, text: string, quotedId?: string): Promise<{ id: string; timestamp: number }>;
+  sendMedia(jid: string, opts: SendMediaOptions): Promise<{ id: string; timestamp: number }>;
   /** Returns the JID for a phone number if it is on WhatsApp, else null. */
   lookupNumber(digits: string): Promise<string | null>;
   /** Download the file behind a stored media message. `raw` is what the store kept for it. */
@@ -34,6 +36,13 @@ export interface WhatsAppGateway {
   groupInfo(jid: string): Promise<GroupInfo>;
   /** React to a message. An empty emoji removes your reaction. */
   react(chatJid: string, target: MessageTarget, emoji: string): Promise<void>;
+}
+
+export interface SendMediaOptions {
+  filePath: string;
+  mediaType?: MediaType;
+  caption?: string;
+  quotedId?: string;
 }
 
 export interface MediaFile {
@@ -323,21 +332,31 @@ export class WhatsAppClient implements WhatsAppGateway {
     sock.ev.on('messages.upsert', ({ messages }) => this.saveMessages(messages));
   }
 
+  private buildQuoted(jid: string, quotedId?: string): WAMessage | undefined {
+    if (!quotedId) return undefined;
+    const row = this.store.db
+      .prepare('SELECT from_me, sender_jid, text FROM messages WHERE chat_jid = ? AND id = ?')
+      .get(this.store.canonical(jid), quotedId) as { from_me: number; sender_jid: string | null; text: string | null } | undefined;
+    if (!row) return undefined;
+    return {
+      key: { remoteJid: jid, id: quotedId, fromMe: row.from_me === 1, participant: row.sender_jid ?? undefined },
+      message: { conversation: row.text ?? '' },
+    };
+  }
+
   async sendText(jid: string, text: string, quotedId?: string) {
-    if (!this.sock || this.state !== 'open') throw new Error(`WhatsApp is not connected (state: ${this.state}).`);
-    let quoted: WAMessage | undefined;
-    if (quotedId) {
-      const row = this.store.db
-        .prepare('SELECT from_me, sender_jid, text FROM messages WHERE chat_jid = ? AND id = ?')
-        .get(this.store.canonical(jid), quotedId) as { from_me: number; sender_jid: string | null; text: string | null } | undefined;
-      if (row) {
-        quoted = {
-          key: { remoteJid: jid, id: quotedId, fromMe: row.from_me === 1, participant: row.sender_jid ?? undefined },
-          message: { conversation: row.text ?? '' },
-        };
-      }
-    }
-    const sent = await this.sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+    const sock = this.requireOpen();
+    const quoted = this.buildQuoted(jid, quotedId);
+    const sent = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+    if (sent) this.saveMessages([sent]);
+    return { id: sent?.key.id ?? '', timestamp: Math.floor(Date.now() / 1000) };
+  }
+
+  async sendMedia(jid: string, { filePath, mediaType, caption, quotedId }: SendMediaOptions) {
+    const sock = this.requireOpen();
+    const payload = mediaPayload(filePath, mediaType, caption);
+    const quoted = this.buildQuoted(jid, quotedId);
+    const sent = await sock.sendMessage(jid, payload, quoted ? { quoted } : undefined);
     if (sent) this.saveMessages([sent]);
     return { id: sent?.key.id ?? '', timestamp: Math.floor(Date.now() / 1000) };
   }
